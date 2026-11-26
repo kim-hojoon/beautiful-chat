@@ -86,7 +86,8 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
     () =>
       StyleSheet.create({
         wrapper: {
-          marginVertical: 8,
+          // Local patch: same frame rhythm as a tool card (one row, 4pt margins).
+          marginVertical: 4,
           borderRadius: radius.card,
           backgroundColor: tokens.surfaceGlass,
           borderWidth: 1,
@@ -99,15 +100,28 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
           flexDirection: "row",
           alignItems: "center",
           justifyContent: "space-between",
-          paddingHorizontal: 14,
-          paddingVertical: 10,
+          paddingHorizontal: 10,
+          paddingVertical: 6,
           backgroundColor: isThinking ? tokens.accentBg : tokens.surface1,
         },
         headerLeft: {
           flexDirection: "row",
           alignItems: "center",
-          gap: 10,
+          gap: 8,
           flex: 1,
+          minWidth: 0,
+        },
+        kindPill: {
+          fontSize: tokens.fs(11),
+          fontFamily: tokens.fontUi,
+          fontWeight: "600",
+          color: tokens.foregroundSubtle,
+          textTransform: "lowercase",
+        },
+        metaText: {
+          fontSize: tokens.fs(11),
+          fontFamily: tokens.fontUi,
+          color: tokens.foregroundSubtle,
         },
         iconBubble: {
           width: 22,
@@ -128,9 +142,10 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
         },
         titleText: {
           fontFamily: tokens.fontUi,
-          fontSize: tokens.fs(13),
+          fontSize: tokens.fs(12),
           fontWeight: "600",
           color: tokens.foreground,
+          flexShrink: 1,
         },
         badgeRow: {
           flexDirection: "row",
@@ -267,6 +282,20 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
     [tokens, isThinking],
   );
 
+  // Local patch: one-row header. The newest step's own title (never its body,
+  // which stays hidden while folded) says what the thought was about.
+  const stepTitle = [...data.steps].reverse().find((step) => step.title?.trim())?.title?.trim();
+  const headerTitle = stepTitle ?? (isThinking
+    ? "Thinking in progress…"
+    : data.durationMs > 0
+      ? `Thought for ${durationFormatted}s`
+      : "Reasoning summary");
+  const headerMeta = [
+    data.agentModel && data.agentModel !== "Reasoning Trace" ? data.agentModel : null,
+    data.steps.length > 1 ? `${data.steps.length} steps` : null,
+    data.totalTokens > 0 ? `${data.totalTokens.toLocaleString()} tokens` : null,
+  ].filter(Boolean).join(" · ");
+
   return (
     <View
       {...surfaceProps(frosted, glowing(tokens.isDark), selectionSurface)}
@@ -279,55 +308,34 @@ export function ReasoningTrace({ data, tokens, defaultExpanded = false }: Reason
         style={styles.header}
       >
         <View style={styles.headerLeft}>
-          <View style={styles.iconBubble}>
-            <Breathe active={isThinking}>
-              <Glyph
-                name="Brain"
-                size={13}
-                color={isThinking ? tokens.accent : tokens.foregroundMuted}
-              />
-            </Breathe>
-          </View>
-          <View style={styles.titleContainer}>
-            <View style={styles.titleRow}>
-              <Text selectable style={styles.titleText}>
-                {isThinking
-                  ? "Thinking in progress…"
-                  : data.durationMs > 0
-                    ? `Thought for ${durationFormatted}s`
-                    : "Reasoning summary"}
-              </Text>
-            </View>
-            <View style={styles.badgeRow}>
-              {data.agentModel && data.agentModel !== "Reasoning Trace" ? (
-                <Text selectable style={styles.modelBadge}>
-                  {data.agentModel}
-                </Text>
-              ) : null}
-              {data.steps.length > 0 ? (
-                <Text selectable style={styles.badge}>
-                  {data.steps.length} steps
-                </Text>
-              ) : null}
-              {data.totalTokens > 0 ? (
-                <Text selectable style={styles.badge}>
-                  {data.totalTokens.toLocaleString()} tokens
-                </Text>
-              ) : null}
-            </View>
-          </View>
+          <Breathe active={isThinking}>
+            <Glyph
+              name="Brain"
+              size={13}
+              color={isThinking ? tokens.accent : tokens.foregroundMuted}
+            />
+          </Breathe>
+          <Text selectable style={styles.kindPill}>
+            reasoning
+          </Text>
+          <Text selectable style={styles.titleText} numberOfLines={1} ellipsizeMode="tail">
+            {headerTitle}
+          </Text>
         </View>
 
         <View style={styles.headerRight}>
           {/* A badge is for an active or failed state. A finished trace already
               says so through its duration and token count, so a green
               "Completed" pill only adds colour. */}
+          {headerMeta ? (
+            <Text selectable style={styles.metaText} numberOfLines={1}>
+              {headerMeta}
+            </Text>
+          ) : null}
           {isThinking ? (
             <View style={styles.statusRow}>
+              {/* Local patch: the pill already says "reasoning"; the dot alone marks it live. */}
               <PulseDot color={tokens.accent} size={6} />
-              <Text selectable style={styles.statusText}>
-                Reasoning
-              </Text>
             </View>
           ) : null}
           <Rotate active={isExpanded}>
