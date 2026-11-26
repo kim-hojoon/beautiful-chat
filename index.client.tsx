@@ -31,6 +31,16 @@ import {
   LiveNoticeRenderer,
   LiveAssistantRenderer,
 } from "./client/live-renderers";
+import { withRowGap } from "./client/row-gap-view";
+
+// Local patch (row-gap.ts): cards in a run sit close; prose keeps the host gap.
+const at = (props: { timestamp: Date }) => props.timestamp.getTime();
+const ToolRow = withRowGap(LiveToolCallRenderer, "card",
+  (props) => `tool:${props.item.data.callId ?? at(props)}`);
+const ReasoningRow = withRowGap(LiveReasoningRenderer, "card", (props) => `reasoning:${at(props)}`);
+const UserRow = withRowGap(LiveUserMessageRenderer, "prose", (props) => `prompt:${at(props)}`);
+const AssistantRow = withRowGap(LiveAssistantRenderer, "prose", (props) => `assistant:${at(props)}`);
+const NoticeRow = withRowGap(LiveNoticeRenderer, "prose", (props) => `notice:${at(props)}`);
 
 type JsonValue = boolean | null | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -107,7 +117,7 @@ export default function contribute(client: PluginClientContext) {
       phase: z.string().optional(),
       metadata: z.record(z.string(), z.unknown()).optional(),
     }),
-    Component: LiveToolCallRenderer,
+    Component: ToolRow,
   });
 
   const registerReasoningTransformer = () => client.addTimelineTransformer({
@@ -163,7 +173,7 @@ export default function contribute(client: PluginClientContext) {
       text: z.string(),
       phase: z.string().optional(),
     }),
-    Component: LiveReasoningRenderer,
+    Component: ReasoningRow,
   });
 
   // Transformers have no agent context. Suppress only content that no observed agent needs as its newest list.
@@ -265,7 +275,7 @@ export default function contribute(client: PluginClientContext) {
       images: z.array(z.string()).optional(),
       messageId: z.string().optional(),
     }),
-    Component: LiveUserMessageRenderer,
+    Component: UserRow,
   });
 
   // The assistant's reply. A reply the plugin should not own is left to the host.
@@ -330,7 +340,7 @@ export default function contribute(client: PluginClientContext) {
     kind: "omp-assistant",
     version: 1,
     schema: z.object({ text: z.string() }),
-    Component: LiveAssistantRenderer,
+    Component: AssistantRow,
   });
 
   // Only `error` is intercepted here. Paseo 0.8 accepts transformers for
@@ -367,7 +377,7 @@ export default function contribute(client: PluginClientContext) {
       message: z.string(),
       fatal: z.boolean().optional(),
     }),
-    Component: LiveNoticeRenderer,
+    Component: NoticeRow,
   });
 
   return () => {

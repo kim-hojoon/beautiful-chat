@@ -35,6 +35,7 @@ import type { ToolCallPayload } from "./tool-call-data";
 import type { ToolCalloutData, ReasoningTraceData, NoticeCalloutData } from "../shared/contracts";
 import { revealPathRpc } from "../shared/file-rpc";
 import { useImageFile } from "./image-file";
+import { useRowGap } from "./row-gap";
 
 export type LiveToolCallPayload = ToolCallPayload;
 
@@ -244,6 +245,7 @@ export function LiveTodoRenderer({
   agentId,
   item,
   theme,
+  timestamp,
 }: PluginTimelineItemProps<LiveTodoPayload>) {
   const preferences = useEnhancerPreferences();
   const tokens = useThemeTokens(theme.colors, preferences);
@@ -256,10 +258,12 @@ export function LiveTodoRenderer({
     item.data.key,
     preferences.liveChecklist,
   );
+  // Local patch (row-gap.ts): a shown checklist is a card in the run.
+  const gapStyle = useRowGap(agentId, `todo:${item.data.key ?? timestamp.getTime()}`, timestamp.getTime(), visible ? "card" : null);
   if (!visible) return null;
 
   return (
-    <View {...hostFontEscape}>
+    <View {...hostFontEscape} style={gapStyle}>
       <TaskList data={taskListData} tokens={tokens} />
     </View>
   );
