@@ -20,7 +20,7 @@ function load() {
   return module.exports;
 }
 
-const { cardFollows, rowGapStore, resetRowGaps, runOf, runFolded, setRunFolded } = load();
+const { cardFollows, rowGapStore, resetRowGaps, runOf, runFolded, setRunFolded, runAbove } = load();
 
 test("cards followed by cards are tight; a card before prose is not", () => {
   resetRowGaps();
@@ -85,4 +85,20 @@ test("two cards are not a run; unchanged runs keep their object", () => {
   upsert("b", "tool:x", 1, "card", "shell");
   upsert("a", "assistant:10", 10, "prose");
   assert.equal(runOf("a", "tool:2"), before);
+});
+
+test("the row after a run knows how many members it hides", () => {
+  resetRowGaps();
+  const { upsert } = rowGapStore;
+  upsert("a", "assistant:0", 0, "prose");
+  upsert("a", "tool:1", 1, "card", "shell");
+  upsert("a", "tool:2", 2, "card", "shell");
+  upsert("a", "tool:3", 3, "card", "shell");
+  upsert("a", "tool:4", 4, "card", "read");
+  assert.equal(runAbove("a", "assistant:0"), null);
+  upsert("a", "assistant:5", 5, "prose");
+  const above = runAbove("a", "assistant:5");
+  assert.equal(above.runKey, "tool:1");
+  assert.equal(above.hidden, 3);
+  assert.equal(above.live, false);
 });

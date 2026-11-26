@@ -42,9 +42,23 @@ export interface RunInfo {
 
 export const RUN_MIN = 3;
 
+/** The host's bottom margin under every plugin item (`getGapBetweenStreamItems`). */
+export const HOST_ITEM_GAP = 16;
+
+/**
+ * The row right after a run, which (on native) closes the blank space the
+ * run's hidden members leave: `hidden` empty host wrappers of 16pt each.
+ */
+export interface RunAbove {
+  runKey: string;
+  hidden: number;
+  live: boolean;
+}
+
 const agents = new Map<string, Map<string, Row>>();
 const sorted = new Map<string, Row[]>();
 const runs = new Map<string, Map<string, RunInfo>>();
+const aboves = new Map<string, Map<string, RunAbove>>();
 /** The reader's choice per run; absent means "fold once the run is over". */
 const folded = new Map<string, boolean>();
 const listeners = new Set<() => void>();
@@ -74,6 +88,8 @@ function sameRun(a: RunInfo | undefined, b: RunInfo): boolean {
 function rebuildRuns(agentId: string): void {
   const previous = runs.get(agentId);
   const next = new Map<string, RunInfo>();
+  const previousAbove = aboves.get(agentId);
+  const nextAbove = new Map<string, RunAbove>();
   const list = rowsOf(agentId);
   let index = 0;
   while (index < list.length) {
@@ -100,10 +116,18 @@ function rebuildRuns(agentId: string): void {
         const old = previous?.get(key);
         next.set(key, old && sameRun(old, info) ? old : info);
       }
+      const after = list[end + 1];
+      if (after) {
+        const above: RunAbove = { runKey, hidden: size - 1, live };
+        const old = previousAbove?.get(after.key);
+        const same = old && old.runKey === above.runKey && old.hidden === above.hidden && old.live === above.live;
+        nextAbove.set(after.key, same ? old : above);
+      }
     }
     index = end + 1;
   }
   runs.set(agentId, next);
+  aboves.set(agentId, nextAbove);
 }
 
 function upsert(agentId: string, key: string, at: number, kind: RowKind, label: string = kind): void {
@@ -193,11 +217,34 @@ export function useRun(agentId: string, key: string, enabled: boolean): { info: 
   return info ? { info, folded: isFolded } : null;
 }
 
+/** The run right above this row, or null. */
+export function runAbove(agentId: string, key: string): RunAbove | null {
+  return aboves.get(agentId)?.get(key) ?? null;
+}
+
+/**
+ * How far this row pulls itself up to close a folded run's blank space above
+ * it: the hidden wrappers' margins, capped below the row's own height (a
+ * wrapper cannot shrink below zero, and the row must not cover the header).
+ */
+export function useRunAbovePull(agentId: string, key: string, enabled: boolean, height: number): number {
+  const getAbove = useCallback(() => (enabled ? runAbove(agentId, key) : null), [agentId, key, enabled]);
+  const above = useSyncExternalStore(subscribe, getAbove, getAbove);
+  const getFolded = useCallback(
+    () => (above ? folded.get(above.runKey) ?? !above.live : false),
+    [above],
+  );
+  const isFolded = useSyncExternalStore(subscribe, getFolded, getFolded);
+  if (!above || !isFolded) return 0;
+  return Math.max(0, Math.min(above.hidden * HOST_ITEM_GAP, height - 1));
+}
+
 /** For tests. */
 export function resetRowGaps(): void {
   agents.clear();
   sorted.clear();
   runs.clear();
+  aboves.clear();
   folded.clear();
   sequence = 0;
 }
