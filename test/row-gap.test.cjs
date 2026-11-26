@@ -20,6 +20,17 @@ function load() {
   return module.exports;
 }
 
+// A minimal DOM: nodes ordered by an index, as in the document.
+class FakeNode {
+  constructor(index) { this.index = index; this.isConnected = true; }
+  compareDocumentPosition(other) {
+    return other.index > this.index ? FakeNode.DOCUMENT_POSITION_FOLLOWING : FakeNode.DOCUMENT_POSITION_PRECEDING;
+  }
+}
+FakeNode.DOCUMENT_POSITION_PRECEDING = 2;
+FakeNode.DOCUMENT_POSITION_FOLLOWING = 4;
+globalThis.Node = FakeNode;
+
 const { cardFollows, rowGapStore, resetRowGaps, runOf, runFolded, setRunFolded, runAbove } = load();
 
 test("cards followed by cards are tight; a card before prose is not", () => {
@@ -101,4 +112,25 @@ test("the row after a run knows how many members it hides", () => {
   assert.equal(above.runKey, "tool:1");
   assert.equal(above.hidden, 3);
   assert.equal(above.live, false);
+});
+
+test("drawn order wins over timestamps (a call restamped on completion)", () => {
+  resetRowGaps();
+  const { upsert, attach } = rowGapStore;
+  // The shell call finished last, so its timestamp is the newest, but the
+  // host keeps it in its first slot.
+  upsert("a", "assistant:0", 0, "prose");
+  upsert("a", "tool:shell", 50, "card", "shell");
+  upsert("a", "tool:note", 10, "card", "plain_text");
+  upsert("a", "tool:other", 20, "card", "shell");
+  upsert("a", "assistant:9", 60, "prose");
+  assert.equal(runOf("a", "tool:note").runKey, "tool:note");
+  attach("a", "assistant:0", new FakeNode(0));
+  attach("a", "tool:shell", new FakeNode(1));
+  attach("a", "tool:note", new FakeNode(2));
+  attach("a", "tool:other", new FakeNode(3));
+  attach("a", "assistant:9", new FakeNode(4));
+  assert.equal(runOf("a", "tool:shell").start, true);
+  assert.equal(runOf("a", "tool:note").runKey, "tool:shell");
+  assert.equal(runAbove("a", "assistant:9").runKey, "tool:shell");
 });

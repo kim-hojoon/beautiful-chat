@@ -260,11 +260,11 @@ export function LiveTodoRenderer({
   );
   // Local patch (row-gap.ts): a shown checklist keeps its own space and
   // breaks a run, so progress stays visible when the run around it folds.
-  const gapStyle = useRowGap(agentId, `todo:${item.data.key ?? timestamp.getTime()}`, timestamp.getTime(), visible ? "prose" : null);
+  const gap = useRowGap(agentId, `todo:${item.data.key ?? timestamp.getTime()}`, timestamp.getTime(), visible ? "prose" : null);
   if (!visible) return null;
 
   return (
-    <View {...hostFontEscape} style={gapStyle}>
+    <View {...hostFontEscape} style={gap.style} ref={gap.ref as never} onLayout={gap.onLayout}>
       <TaskList data={taskListData} tokens={tokens} />
     </View>
   );

@@ -3,7 +3,7 @@ import type { ComponentType } from "react";
 import { View } from "react-native";
 import type { LayoutChangeEvent, ViewStyle } from "react-native";
 import type { PluginTimelineItemProps } from "@getpaseo/plugin/client";
-import { setRunFolded, useRowGap, useRun, useRunAbovePull, type RowKind } from "./row-gap";
+import { notePull, setRunFolded, useRowGap, useRun, useRunAbovePull, type RowKind } from "./row-gap";
 import { HIDES_HOST_ROWS, setHostRowHidden } from "./host-row";
 import { RunHeader } from "./components/run-header";
 import { useThemeTokens } from "./components/theme-tokens";
@@ -30,19 +30,31 @@ export function withRowGap<Data>(
   labelOf?: (props: PluginTimelineItemProps<Data>) => string,
 ): ComponentType<PluginTimelineItemProps<Data>> {
   function RowGapped(props: PluginTimelineItemProps<Data>) {
+    const { agentId } = props;
     const key = keyOf(props);
     const label = labelOf?.(props);
-    const gapStyle = useRowGap(props.agentId, key, props.timestamp.getTime(), kind, label);
-    const run = useRun(props.agentId, key, kind === "card");
+    const gap = useRowGap(agentId, key, props.timestamp.getTime(), kind, label);
+    const run = useRun(agentId, key, kind === "card");
     const [height, setHeight] = useState(0);
-    const pull = useRunAbovePull(props.agentId, key, !HIDES_HOST_ROWS && kind === "prose", height);
+    const measuresHeight = !HIDES_HOST_ROWS && kind === "prose";
+    const pull = useRunAbovePull(agentId, key, measuresHeight, height);
+
+    const root = useRef<unknown>(null);
+    const gapRef = gap.ref;
+    const setRoot = useCallback((node: unknown) => {
+      root.current = node;
+      gapRef(node);
+    }, [gapRef]);
+    const gapLayout = gap.onLayout;
     const onLayout = useCallback((event: LayoutChangeEvent) => {
-      setHeight(event.nativeEvent.layout.height);
-    }, []);
-    const root = useRef<View>(null);
+      if (measuresHeight) setHeight(event.nativeEvent.layout.height);
+      gapLayout?.();
+    }, [measuresHeight, gapLayout]);
+
     const hidden = Boolean(run && run.folded && !run.info.start);
     useLayoutEffect(() => {
       setHostRowHidden(root.current, hidden);
+      notePull(agentId, key, pull);
     });
     useLayoutEffect(() => {
       const node = root.current;
@@ -52,20 +64,22 @@ export function withRowGap<Data>(
     const runKey = run?.info.runKey;
     const folded = run?.folded ?? false;
     const toggle = useCallback(() => {
-      if (runKey) setRunFolded(props.agentId, runKey, !folded);
-    }, [props.agentId, runKey, folded]);
+      if (runKey) setRunFolded(agentId, runKey, !folded);
+    }, [agentId, runKey, folded]);
     const preferences = useEnhancerPreferences();
     const tokens = useThemeTokens(props.theme.colors, preferences);
 
-    if (hidden) return createElement(View, { ref: root });
+    const layoutProps = HIDES_HOST_ROWS ? {} : { onLayout };
+    if (hidden) return createElement(View, { ref: setRoot, ...layoutProps });
     const header = run?.info.start
       ? createElement(RunHeader, { info: run.info, folded, onToggle: toggle, tokens })
       : null;
     const showCard = !(run?.info.start && folded);
-    const style: ViewStyle | undefined = pull > 0 ? { ...gapStyle, marginTop: -pull } : showCard ? gapStyle : undefined;
+    const gapStyle = showCard ? gap.style : undefined;
+    const style: ViewStyle | undefined = pull > 0 ? { ...gapStyle, marginTop: -pull } : gapStyle;
     return createElement(
       View,
-      { ref: root, style, onLayout: HIDES_HOST_ROWS || kind !== "prose" ? undefined : onLayout },
+      { ref: setRoot, style, ...layoutProps },
       header,
       showCard ? createElement(Component, props) : null,
     );

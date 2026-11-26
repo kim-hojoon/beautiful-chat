@@ -1,4 +1,5 @@
-import { useCallback, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { Platform } from "react-native";
 import type { ViewStyle } from "react-native";
 
 /**
@@ -8,9 +9,16 @@ import type { ViewStyle } from "react-native";
  * said.
  *
  * The host gives a renderer no row position (see `timeline-tail.ts`), so every
- * plugin row reports its arrival time and kind here, and a card whose next
- * row is also a card takes back most of the host's 16pt item gap with a
- * negative bottom margin. Rows the host draws itself are not known here.
+ * plugin row reports itself here, and a card whose next row is also a card
+ * takes back most of the host's 16pt item gap with a negative bottom margin.
+ * Rows the host draws itself are not known here.
+ *
+ * Order is where the rows are drawn, not their timestamps: the host rewrites
+ * a call's timestamp when its result arrives but keeps its slot, so time
+ * order can put a later card above an earlier one. On web the DOM order is
+ * the drawn order (the stream is not inverted, and a hidden row stays in the
+ * DOM). On native every row is measured in the window together, with its own
+ * pull-up added back. Timestamps only break ties before a row is attached.
  */
 export type RowKind = "card" | "prose";
 
@@ -24,6 +32,31 @@ interface Row {
   kind: RowKind;
   /** What a card is ("shell", "read", "reasoning"), for a folded run's summary. */
   label: string;
+  /** The row's root (a DOM element on web, a host view on native). */
+  node?: unknown;
+  /** Native only: window y of the row's unpulled top, from the last measure. */
+  y?: number;
+  /** Native only: how far the row currently pulls itself up (`useRunAbovePull`). */
+  pull: number;
+}
+
+const NATIVE = Platform?.OS !== undefined && Platform.OS !== "web";
+
+/** Document order of two DOM nodes, or 0 when either is not an attached node. */
+function domOrder(a: unknown, b: unknown): number {
+  if (typeof Node === "undefined" || !(a instanceof Node) || !(b instanceof Node) || a === b) return 0;
+  if (!a.isConnected || !b.isConnected) return 0;
+  const position = a.compareDocumentPosition(b);
+  if (position & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+  if (position & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+  return 0;
+}
+
+function compareRows(a: Row, b: Row): number {
+  const dom = domOrder(a.node, b.node);
+  if (dom !== 0) return dom;
+  if (a.y !== undefined && b.y !== undefined && a.y !== b.y) return a.y - b.y;
+  return a.at - b.at || a.seq - b.seq;
 }
 
 /**
@@ -73,7 +106,7 @@ function publish(agentId: string): void {
 function rowsOf(agentId: string): Row[] {
   let list = sorted.get(agentId);
   if (!list) {
-    list = [...(agents.get(agentId)?.values() ?? [])].sort((a, b) => a.at - b.at || a.seq - b.seq);
+    list = [...(agents.get(agentId)?.values() ?? [])].sort(compareRows);
     sorted.set(agentId, list);
   }
   return list;
@@ -138,8 +171,79 @@ function upsert(agentId: string, key: string, at: number, kind: RowKind, label: 
   }
   const current = rows.get(key);
   if (current && current.at === at && current.kind === kind && current.label === label) return;
-  rows.set(key, { key, at, kind, label, seq: current?.seq ?? sequence++ });
+  rows.set(key, {
+    key, at, kind, label, seq: current?.seq ?? sequence++,
+    node: current?.node, y: current?.y, pull: current?.pull ?? 0,
+  });
   publish(agentId);
+  scheduleMeasure(agentId);
+}
+
+/** Gives a registered row its root, which decides its place. */
+function attach(agentId: string, key: string, node: unknown): void {
+  const row = agents.get(agentId)?.get(key);
+  if (!row || row.node === node) return;
+  row.node = node;
+  publish(agentId);
+  scheduleMeasure(agentId);
+}
+
+/** Records a row's pull so its measured y can be read back unpulled. */
+export function notePull(agentId: string, key: string, pull: number): void {
+  const row = agents.get(agentId)?.get(key);
+  if (row) row.pull = pull;
+}
+
+const pendingMeasure = new Map<string, ReturnType<typeof setTimeout>>();
+
+interface Measurable {
+  measureInWindow(callback: (x: number, y: number, width: number, height: number) => void): void;
+}
+
+/** Native: re-measure every row of the agent soon, once per burst of changes. */
+export function scheduleMeasure(agentId: string): void {
+  if (!NATIVE || pendingMeasure.has(agentId)) return;
+  pendingMeasure.set(agentId, setTimeout(() => {
+    pendingMeasure.delete(agentId);
+    measureAll(agentId);
+  }, 60));
+}
+
+/**
+ * Measures all rows in one pass so their window positions share one scroll
+ * offset, then re-sorts; publishes only when the order actually changed.
+ */
+function measureAll(agentId: string): void {
+  const rows = [...(agents.get(agentId)?.values() ?? [])].filter(
+    (row) => typeof (row.node as Partial<Measurable> | undefined)?.measureInWindow === "function",
+  );
+  if (rows.length === 0) return;
+  const ys = new Map<string, number>();
+  let applied = false;
+  const apply = () => {
+    if (applied) return;
+    applied = true;
+    const current = agents.get(agentId);
+    if (!current) return;
+    const before = rowsOf(agentId).map((row) => row.key).join("|");
+    for (const [key, y] of ys) {
+      const row = current.get(key);
+      if (row) row.y = y;
+    }
+    sorted.delete(agentId);
+    const after = rowsOf(agentId).map((row) => row.key).join("|");
+    if (before !== after) publish(agentId);
+  };
+  let left = rows.length;
+  for (const row of rows) {
+    (row.node as Measurable).measureInWindow((_x, y) => {
+      ys.set(row.key, y + row.pull);
+      left -= 1;
+      if (left === 0) apply();
+    });
+  }
+  // A view that unmounted mid-measure never answers; use what arrived.
+  setTimeout(apply, 400);
 }
 
 function remove(agentId: string, key: string): void {
@@ -164,10 +268,19 @@ export function cardFollows(agentId: string, key: string): boolean {
   return list[index]!.kind === "card" && list[index + 1]!.kind === "card";
 }
 
+export interface RowGap {
+  /** The style the row's root takes (tight above another card). */
+  style: ViewStyle | undefined;
+  /** Ref callback for the row's root: the root decides the row's place. */
+  ref: (node: unknown) => void;
+  /** Native: re-measure positions when the row's layout changes. */
+  onLayout: (() => void) | undefined;
+}
+
 /**
- * Registers a row and returns the style its root takes. `kind: null` keeps the
- * row out (a renderer that draws nothing). `at` is read once: the host
- * rewrites a call's timestamp as its result arrives, which must not reorder it.
+ * Registers a row. `kind: null` keeps the row out (a renderer that draws
+ * nothing). `at` is read once and only breaks ties before the row's root is
+ * attached.
  */
 export function useRowGap(
   agentId: string,
@@ -175,20 +288,30 @@ export function useRowGap(
   at: number,
   kind: RowKind | null,
   label?: string,
-): ViewStyle | undefined {
+): RowGap {
   const arrival = useRef<{ key: string; at: number } | null>(null);
   if (arrival.current?.key !== key) arrival.current = { key, at };
   const firstAt = arrival.current.at;
+  const node = useRef<unknown>(null);
 
   useLayoutEffect(() => {
     if (kind === null) remove(agentId, key);
-    else upsert(agentId, key, firstAt, kind, label);
+    else {
+      upsert(agentId, key, firstAt, kind, label);
+      if (node.current) attach(agentId, key, node.current);
+    }
   }, [agentId, key, firstAt, kind, label]);
   useLayoutEffect(() => () => remove(agentId, key), [agentId, key]);
 
+  const ref = useCallback((value: unknown) => {
+    node.current = value;
+    if (value) attach(agentId, key, value);
+  }, [agentId, key]);
+  const onLayout = useMemo(() => (NATIVE ? () => scheduleMeasure(agentId) : undefined), [agentId]);
+
   const getSnapshot = useCallback(() => cardFollows(agentId, key), [agentId, key]);
   const tight = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
-  return tight ? TIGHT : undefined;
+  return { style: tight ? TIGHT : undefined, ref, onLayout };
 }
 
 const TIGHT: ViewStyle = { marginBottom: -CARD_GAP_TAKEBACK };
@@ -250,4 +373,4 @@ export function resetRowGaps(): void {
 }
 
 /** For tests: register without React. */
-export const rowGapStore = { upsert, remove };
+export const rowGapStore = { upsert, remove, attach };
