@@ -258,8 +258,9 @@ export function LiveTodoRenderer({
     item.data.key,
     preferences.liveChecklist,
   );
-  // Local patch (row-gap.ts): a shown checklist is a card in the run.
-  const gapStyle = useRowGap(agentId, `todo:${item.data.key ?? timestamp.getTime()}`, timestamp.getTime(), visible ? "card" : null);
+  // Local patch (row-gap.ts): a shown checklist keeps its own space and
+  // breaks a run, so progress stays visible when the run around it folds.
+  const gapStyle = useRowGap(agentId, `todo:${item.data.key ?? timestamp.getTime()}`, timestamp.getTime(), visible ? "prose" : null);
   if (!visible) return null;
 
   return (

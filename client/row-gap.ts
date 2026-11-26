@@ -22,15 +22,37 @@ interface Row {
   at: number;
   seq: number;
   kind: RowKind;
+  /** What a card is ("shell", "read", "reasoning"), for a folded run's summary. */
+  label: string;
 }
+
+/**
+ * A run of consecutive cards. Only runs of `RUN_MIN` or more fold; the first
+ * card carries the run's header and the rest hide while it is folded.
+ */
+export interface RunInfo {
+  runKey: string;
+  start: boolean;
+  size: number;
+  /** Nothing follows the run yet: the agent is still working through it. */
+  live: boolean;
+  /** "shell 8 · reasoning 4", most frequent first. */
+  summary: string;
+}
+
+export const RUN_MIN = 3;
 
 const agents = new Map<string, Map<string, Row>>();
 const sorted = new Map<string, Row[]>();
+const runs = new Map<string, Map<string, RunInfo>>();
+/** The reader's choice per run; absent means "fold once the run is over". */
+const folded = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 let sequence = 0;
 
 function publish(agentId: string): void {
   sorted.delete(agentId);
+  rebuildRuns(agentId);
   for (const listener of listeners) listener();
 }
 
@@ -43,15 +65,56 @@ function rowsOf(agentId: string): Row[] {
   return list;
 }
 
-function upsert(agentId: string, key: string, at: number, kind: RowKind): void {
+function sameRun(a: RunInfo | undefined, b: RunInfo): boolean {
+  return Boolean(a) && a!.runKey === b.runKey && a!.start === b.start && a!.size === b.size &&
+    a!.live === b.live && a!.summary === b.summary;
+}
+
+/** Recomputes the runs, keeping each unchanged RunInfo object so rows do not re-render. */
+function rebuildRuns(agentId: string): void {
+  const previous = runs.get(agentId);
+  const next = new Map<string, RunInfo>();
+  const list = rowsOf(agentId);
+  let index = 0;
+  while (index < list.length) {
+    if (list[index]!.kind !== "card") {
+      index++;
+      continue;
+    }
+    let end = index;
+    while (end + 1 < list.length && list[end + 1]!.kind === "card") end++;
+    const size = end - index + 1;
+    if (size >= RUN_MIN) {
+      const counts = new Map<string, number>();
+      for (let at = index; at <= end; at++) {
+        const label = list[at]!.label;
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+      const summary = [...counts.entries()].sort((a, b) => b[1] - a[1])
+        .map(([label, count]) => `${label} ${count}`).join(" · ");
+      const runKey = list[index]!.key;
+      const live = end === list.length - 1;
+      for (let at = index; at <= end; at++) {
+        const key = list[at]!.key;
+        const info: RunInfo = { runKey, start: at === index, size, live, summary };
+        const old = previous?.get(key);
+        next.set(key, old && sameRun(old, info) ? old : info);
+      }
+    }
+    index = end + 1;
+  }
+  runs.set(agentId, next);
+}
+
+function upsert(agentId: string, key: string, at: number, kind: RowKind, label: string = kind): void {
   let rows = agents.get(agentId);
   if (!rows) {
     rows = new Map();
     agents.set(agentId, rows);
   }
   const current = rows.get(key);
-  if (current && current.at === at && current.kind === kind) return;
-  rows.set(key, { key, at, kind, seq: current?.seq ?? sequence++ });
+  if (current && current.at === at && current.kind === kind && current.label === label) return;
+  rows.set(key, { key, at, kind, label, seq: current?.seq ?? sequence++ });
   publish(agentId);
 }
 
@@ -82,16 +145,22 @@ export function cardFollows(agentId: string, key: string): boolean {
  * row out (a renderer that draws nothing). `at` is read once: the host
  * rewrites a call's timestamp as its result arrives, which must not reorder it.
  */
-export function useRowGap(agentId: string, key: string, at: number, kind: RowKind | null): ViewStyle | undefined {
+export function useRowGap(
+  agentId: string,
+  key: string,
+  at: number,
+  kind: RowKind | null,
+  label?: string,
+): ViewStyle | undefined {
   const arrival = useRef<{ key: string; at: number } | null>(null);
   if (arrival.current?.key !== key) arrival.current = { key, at };
   const firstAt = arrival.current.at;
 
   useLayoutEffect(() => {
-    if (kind === null) return undefined;
-    upsert(agentId, key, firstAt, kind);
-    return () => remove(agentId, key);
-  }, [agentId, key, firstAt, kind]);
+    if (kind === null) remove(agentId, key);
+    else upsert(agentId, key, firstAt, kind, label);
+  }, [agentId, key, firstAt, kind, label]);
+  useLayoutEffect(() => () => remove(agentId, key), [agentId, key]);
 
   const getSnapshot = useCallback(() => cardFollows(agentId, key), [agentId, key]);
   const tight = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
@@ -100,10 +169,36 @@ export function useRowGap(agentId: string, key: string, at: number, kind: RowKin
 
 const TIGHT: ViewStyle = { marginBottom: -CARD_GAP_TAKEBACK };
 
+/** The run this row belongs to, or null when it is in no foldable run. */
+export function runOf(agentId: string, key: string): RunInfo | null {
+  return runs.get(agentId)?.get(key) ?? null;
+}
+
+/** Folded: the reader's choice, else folded once something follows the run. */
+export function runFolded(info: RunInfo): boolean {
+  return folded.get(info.runKey) ?? !info.live;
+}
+
+export function setRunFolded(agentId: string, runKey: string, value: boolean): void {
+  folded.set(runKey, value);
+  for (const listener of listeners) listener();
+}
+
+/** This row's run and whether it is folded; null outside a foldable run. */
+export function useRun(agentId: string, key: string, enabled: boolean): { info: RunInfo; folded: boolean } | null {
+  const getInfo = useCallback(() => (enabled ? runOf(agentId, key) : null), [agentId, key, enabled]);
+  const info = useSyncExternalStore(subscribe, getInfo, getInfo);
+  const getFolded = useCallback(() => (info ? runFolded(info) : false), [info]);
+  const isFolded = useSyncExternalStore(subscribe, getFolded, getFolded);
+  return info ? { info, folded: isFolded } : null;
+}
+
 /** For tests. */
 export function resetRowGaps(): void {
   agents.clear();
   sorted.clear();
+  runs.clear();
+  folded.clear();
   sequence = 0;
 }
 

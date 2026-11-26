@@ -20,7 +20,7 @@ function load() {
   return module.exports;
 }
 
-const { cardFollows, rowGapStore, resetRowGaps } = load();
+const { cardFollows, rowGapStore, resetRowGaps, runOf, runFolded, setRunFolded } = load();
 
 test("cards followed by cards are tight; a card before prose is not", () => {
   resetRowGaps();
@@ -49,4 +49,40 @@ test("order follows arrival, ties by registration; agents are separate", () => {
   assert.equal(cardFollows("a", "tool:same2"), true);
   remove("a", "tool:late");
   assert.equal(cardFollows("a", "tool:same2"), false);
+});
+
+test("runs of three or more cards fold once a reply follows", () => {
+  resetRowGaps();
+  const { upsert } = rowGapStore;
+  upsert("a", "tool:1", 1, "card", "shell");
+  upsert("a", "reasoning:2", 2, "card", "reasoning");
+  upsert("a", "tool:3", 3, "card", "shell");
+  let run = runOf("a", "tool:3");
+  assert.equal(run.runKey, "tool:1");
+  assert.equal(run.size, 3);
+  assert.equal(run.live, true);
+  assert.equal(run.summary, "shell 2 · reasoning 1");
+  assert.equal(runOf("a", "tool:1").start, true);
+  assert.equal(runFolded(run), false);
+  upsert("a", "assistant:4", 4, "prose");
+  run = runOf("a", "tool:3");
+  assert.equal(run.live, false);
+  assert.equal(runFolded(run), true);
+  setRunFolded("a", "tool:1", false);
+  assert.equal(runFolded(runOf("a", "tool:3")), false);
+  assert.equal(runOf("a", "assistant:4"), null);
+});
+
+test("two cards are not a run; unchanged runs keep their object", () => {
+  resetRowGaps();
+  const { upsert } = rowGapStore;
+  upsert("a", "tool:1", 1, "card", "shell");
+  upsert("a", "tool:2", 2, "card", "shell");
+  assert.equal(runOf("a", "tool:1"), null);
+  upsert("a", "tool:3", 3, "card", "read");
+  upsert("a", "assistant:9", 9, "prose");
+  const before = runOf("a", "tool:2");
+  upsert("b", "tool:x", 1, "card", "shell");
+  upsert("a", "assistant:10", 10, "prose");
+  assert.equal(runOf("a", "tool:2"), before);
 });

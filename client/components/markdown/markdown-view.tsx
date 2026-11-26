@@ -80,8 +80,9 @@ const VARIANT_METRICS: Record<MarkdownVariant, VariantMetrics> = {
   // headings buy scanability with vertical space, so a section can be found
   // without reading it.
   document: {
-    bodySize: 13.5,
-    bodyLineHeight: 22.5,
+    // Local patch: one step up (13.5/22.5) so a reply reads above the cards.
+    bodySize: 14.5,
+    bodyLineHeight: 24,
     mono: false,
     blockGap: 13,
     headingSizes: [23, 18.5, 15.5, 13],

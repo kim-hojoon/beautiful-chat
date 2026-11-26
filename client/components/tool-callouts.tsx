@@ -230,11 +230,13 @@ export function ToolCallout({
           color: tokens.foregroundSubtle,
           textTransform: "lowercase",
         },
+        // Local patch: a step reads a size below the reply and a weight
+        // lighter, so the eye lands on what the agent says, not what it ran.
         titleText: {
           fontFamily: tokens.fontUi,
-          fontSize: tokens.fs(12),
-          fontWeight: "600",
-          color: tokens.foreground,
+          fontSize: tokens.fs(11.5),
+          fontWeight: "500",
+          color: tokens.foregroundMuted,
           flexShrink: 1,
         },
         // Commands and file paths are code, so they stay on the mono face to

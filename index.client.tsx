@@ -35,9 +35,12 @@ import { withRowGap } from "./client/row-gap-view";
 
 // Local patch (row-gap.ts): cards in a run sit close; prose keeps the host gap.
 const at = (props: { timestamp: Date }) => props.timestamp.getTime();
+const toolLabel = (data: { name: string; detail?: Record<string, unknown> }) =>
+  typeof data.detail?.type === "string" ? data.detail.type : data.name.toLowerCase();
 const ToolRow = withRowGap(LiveToolCallRenderer, "card",
-  (props) => `tool:${props.item.data.callId ?? at(props)}`);
-const ReasoningRow = withRowGap(LiveReasoningRenderer, "card", (props) => `reasoning:${at(props)}`);
+  (props) => `tool:${props.item.data.callId ?? at(props)}`, (props) => toolLabel(props.item.data));
+const ReasoningRow = withRowGap(LiveReasoningRenderer, "card", (props) => `reasoning:${at(props)}`,
+  () => "reasoning");
 const UserRow = withRowGap(LiveUserMessageRenderer, "prose", (props) => `prompt:${at(props)}`);
 const AssistantRow = withRowGap(LiveAssistantRenderer, "prose", (props) => `assistant:${at(props)}`);
 const NoticeRow = withRowGap(LiveNoticeRenderer, "prose", (props) => `notice:${at(props)}`);
