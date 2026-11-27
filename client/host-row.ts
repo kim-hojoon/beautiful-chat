@@ -7,16 +7,13 @@ import { Platform } from "react-native";
  * capped at the content width) with a 16pt bottom margin under every plugin
  * item. A row that draws nothing still keeps that margin, so a folded run of
  * twelve cards would leave ~180pt of blank space. On web the wrapper is a DOM
- * element, so a folded member hides it outright; native hosts have no such
- * handle: there the row after a folded run pulls itself up over the blank
- * space instead (`useRunAbovePull` in `row-gap.ts`).
+ * element and a folded member can hide it outright. On native each row
+ * stays within the bounds assigned to it by the timeline.
  */
-export const HIDES_HOST_ROWS = Platform.OS === "web";
-
 const MAX_DEPTH = 12;
 
 function hostWrapper(node: unknown): HTMLElement | null {
-  if (!HIDES_HOST_ROWS || typeof HTMLElement === "undefined" || !(node instanceof HTMLElement)) return null;
+  if (Platform.OS !== "web" || typeof HTMLElement === "undefined" || !(node instanceof HTMLElement)) return null;
   let element = node.parentElement;
   for (let depth = 0; element && depth < MAX_DEPTH; depth++, element = element.parentElement) {
     const style = window.getComputedStyle(element);

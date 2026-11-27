@@ -251,7 +251,9 @@ which has no `localStorage`.
 
 ## Paseo tool-folding handoff
 
-**Let Paseo fold tool calls** is off by default, so plugin tool cards stay unchanged.
+On iPhone and iPad, **Settings → Chat → Chat display** controls shell calls, edits, ordinary file reads and writes, and reasoning. **Collapse tool calls** keeps a group on one row. Tap it to inspect the steps. **Full** shows each step in order. Image previews keep their own row.
+
+**Let Paseo fold tool calls** is off by default on web and desktop.
 On web and desktop, enable it with Paseo's **Collapse tool calls** or **Collapse turns** display setting.
 Paseo then folds and draws tool calls instead of plugin cards.
 A Paseo setting change reaches existing rows within about 2 seconds on an active client.

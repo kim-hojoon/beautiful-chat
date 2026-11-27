@@ -1,4 +1,5 @@
 import type { PluginClientContext } from "@getpaseo/plugin/client";
+import { Platform } from "react-native";
 import { z } from "zod";
 import { BeautifulChatSettingsPage } from "./client/settings-page";
 import { embedFonts } from "./client/components/embed-fonts";
@@ -9,6 +10,7 @@ import { installHostNoticeStyle } from "./client/components/host-notice";
 import { installChatFind } from "./client/components/chat-find";
 import { installPathLinkMenu } from "./client/components/path-link-menu";
 import { extractPromptImages } from "./client/prompt-images";
+import { isImagePath } from "./client/image-file";
 import { parseMarkdown } from "./client/components/markdown/parse";
 import {
   areEnhancerPreferencesReady,
@@ -89,8 +91,20 @@ export default function contribute(client: PluginClientContext) {
     query: { itemType: "tool_call" },
     transform({ item, phase }) {
       if (item.type !== "tool_call") return undefined;
-      // Paseo can fold only its own tool rows. A plugin row breaks the run.
-      if (foldsToolCalls) return undefined;
+      if (Platform.OS === "ios") {
+        // Keep ordinary calls in the host list so folding removes their cells.
+        // Image previews and plugin-specific tools still need their renderers.
+        const { detail } = item;
+        if (detail.type === "shell" || detail.type === "edit") return undefined;
+        if (detail.type === "read" || detail.type === "write") {
+          const path = detail.filePath;
+          if (typeof path === "string" && !path.startsWith("xd://") && !isImagePath(path)) {
+            return undefined;
+          }
+        }
+      } else if (foldsToolCalls) {
+        return undefined;
+      }
       return {
         items: [
           {
@@ -128,6 +142,7 @@ export default function contribute(client: PluginClientContext) {
     query: { itemType: "reasoning" },
     transform({ item, phase }) {
       if (item.type !== "reasoning") return undefined;
+      if (Platform.OS === "ios") return undefined;
       if (hidesReasoning) return { items: [] };
       return {
         items: [

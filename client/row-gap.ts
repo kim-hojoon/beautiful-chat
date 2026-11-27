@@ -10,15 +10,16 @@ import type { ViewStyle } from "react-native";
  *
  * The host gives a renderer no row position (see `timeline-tail.ts`), so every
  * plugin row reports itself here, and a card whose next row is also a card
- * takes back most of the host's 16pt item gap with a negative bottom margin.
+ * takes back most of the host's 16pt item gap on web. Native cell spacing
+ * belongs to the host list, which independently measures and recycles rows.
  * Rows the host draws itself are not known here.
  *
  * Order is where the rows are drawn, not their timestamps: the host rewrites
  * a call's timestamp when its result arrives but keeps its slot, so time
  * order can put a later card above an earlier one. On web the DOM order is
  * the drawn order (the stream is not inverted, and a hidden row stays in the
- * DOM). On native every row is measured in the window together, with its own
- * pull-up added back. Timestamps only break ties before a row is attached.
+ * DOM). Native rows are measured in the window together. Timestamps break
+ * ties before a row is attached.
  */
 export type RowKind = "card" | "prose";
 
@@ -34,10 +35,8 @@ interface Row {
   label: string;
   /** The row's root (a DOM element on web, a host view on native). */
   node?: unknown;
-  /** Native only: window y of the row's unpulled top, from the last measure. */
+  /** Native only: window y of the row's top, from the last measure. */
   y?: number;
-  /** Native only: how far the row currently pulls itself up (`useRunAbovePull`). */
-  pull: number;
 }
 
 const NATIVE = Platform?.OS !== undefined && Platform.OS !== "web";
@@ -75,41 +74,28 @@ export interface RunInfo {
 
 export const RUN_MIN = 3;
 
-/** The host's bottom margin under every plugin item (`getGapBetweenStreamItems`). */
-export const HOST_ITEM_GAP = 16;
-
-/**
- * The row right after a run, which (on native) closes the blank space the
- * run's hidden members leave: `hidden` empty host wrappers of 16pt each.
- */
-export interface RunAbove {
-  runKey: string;
-  hidden: number;
-  live: boolean;
-}
-
 const agents = new Map<string, Map<string, Row>>();
-const sorted = new Map<string, Row[]>();
+const tightCards = new Map<string, Set<string>>();
 const runs = new Map<string, Map<string, RunInfo>>();
-const aboves = new Map<string, Map<string, RunAbove>>();
 /** The reader's choice per run; absent means "fold once the run is over". */
 const folded = new Map<string, boolean>();
 const listeners = new Set<() => void>();
 let sequence = 0;
 
-function publish(agentId: string): void {
-  sorted.delete(agentId);
-  rebuildRuns(agentId);
-  for (const listener of listeners) listener();
-}
+// Refs and layout effects register and remove rows during the host's React
+// commit. Publish the finished timeline once, after all its cleanups and
+// mounts, so subscribers never render the intermediate, half-removed run.
+const dirtyAgents = new Set<string>();
 
-function rowsOf(agentId: string): Row[] {
-  let list = sorted.get(agentId);
-  if (!list) {
-    list = [...(agents.get(agentId)?.values() ?? [])].sort(compareRows);
-    sorted.set(agentId, list);
-  }
-  return list;
+function schedulePublish(agentId: string): void {
+  const scheduled = dirtyAgents.size > 0;
+  dirtyAgents.add(agentId);
+  if (scheduled) return;
+  queueMicrotask(() => {
+    for (const id of dirtyAgents) rebuildRuns(id);
+    dirtyAgents.clear();
+    for (const listener of listeners) listener();
+  });
 }
 
 function sameRun(a: RunInfo | undefined, b: RunInfo): boolean {
@@ -119,11 +105,16 @@ function sameRun(a: RunInfo | undefined, b: RunInfo): boolean {
 
 /** Recomputes the runs, keeping each unchanged RunInfo object so rows do not re-render. */
 function rebuildRuns(agentId: string): void {
+  const rows = agents.get(agentId);
+  if (!rows) {
+    tightCards.delete(agentId);
+    runs.delete(agentId);
+    return;
+  }
   const previous = runs.get(agentId);
   const next = new Map<string, RunInfo>();
-  const previousAbove = aboves.get(agentId);
-  const nextAbove = new Map<string, RunAbove>();
-  const list = rowsOf(agentId);
+  const list = [...rows.values()].sort(compareRows);
+  const tight = new Set<string>();
   let index = 0;
   while (index < list.length) {
     if (list[index]!.kind !== "card") {
@@ -131,7 +122,10 @@ function rebuildRuns(agentId: string): void {
       continue;
     }
     let end = index;
-    while (end + 1 < list.length && list[end + 1]!.kind === "card") end++;
+    while (end + 1 < list.length && list[end + 1]!.kind === "card") {
+      tight.add(list[end]!.key);
+      end++;
+    }
     const size = end - index + 1;
     if (size >= RUN_MIN) {
       const counts = new Map<string, number>();
@@ -149,18 +143,11 @@ function rebuildRuns(agentId: string): void {
         const old = previous?.get(key);
         next.set(key, old && sameRun(old, info) ? old : info);
       }
-      const after = list[end + 1];
-      if (after) {
-        const above: RunAbove = { runKey, hidden: size - 1, live };
-        const old = previousAbove?.get(after.key);
-        const same = old && old.runKey === above.runKey && old.hidden === above.hidden && old.live === above.live;
-        nextAbove.set(after.key, same ? old : above);
-      }
     }
     index = end + 1;
   }
+  tightCards.set(agentId, tight);
   runs.set(agentId, next);
-  aboves.set(agentId, nextAbove);
 }
 
 function upsert(agentId: string, key: string, at: number, kind: RowKind, label: string = kind): void {
@@ -173,9 +160,9 @@ function upsert(agentId: string, key: string, at: number, kind: RowKind, label: 
   if (current && current.at === at && current.kind === kind && current.label === label) return;
   rows.set(key, {
     key, at, kind, label, seq: current?.seq ?? sequence++,
-    node: current?.node, y: current?.y, pull: current?.pull ?? 0,
+    node: current?.node, y: current?.y,
   });
-  publish(agentId);
+  schedulePublish(agentId);
   scheduleMeasure(agentId);
 }
 
@@ -184,14 +171,8 @@ function attach(agentId: string, key: string, node: unknown): void {
   const row = agents.get(agentId)?.get(key);
   if (!row || row.node === node) return;
   row.node = node;
-  publish(agentId);
+  schedulePublish(agentId);
   scheduleMeasure(agentId);
-}
-
-/** Records a row's pull so its measured y can be read back unpulled. */
-export function notePull(agentId: string, key: string, pull: number): void {
-  const row = agents.get(agentId)?.get(key);
-  if (row) row.pull = pull;
 }
 
 const pendingMeasure = new Map<string, ReturnType<typeof setTimeout>>();
@@ -211,7 +192,7 @@ export function scheduleMeasure(agentId: string): void {
 
 /**
  * Measures all rows in one pass so their window positions share one scroll
- * offset, then re-sorts; publishes only when the order actually changed.
+ * offset. Changed positions join the next batched row update.
  */
 function measureAll(agentId: string): void {
   const rows = [...(agents.get(agentId)?.values() ?? [])].filter(
@@ -225,19 +206,19 @@ function measureAll(agentId: string): void {
     applied = true;
     const current = agents.get(agentId);
     if (!current) return;
-    const before = rowsOf(agentId).map((row) => row.key).join("|");
-    for (const [key, y] of ys) {
-      const row = current.get(key);
-      if (row) row.y = y;
+    let changed = false;
+    for (const row of rows) {
+      const y = ys.get(row.key);
+      if (current.get(row.key) !== row || y === undefined || row.y === y) continue;
+      row.y = y;
+      changed = true;
     }
-    sorted.delete(agentId);
-    const after = rowsOf(agentId).map((row) => row.key).join("|");
-    if (before !== after) publish(agentId);
+    if (changed) schedulePublish(agentId);
   };
   let left = rows.length;
   for (const row of rows) {
     (row.node as Measurable).measureInWindow((_x, y) => {
-      ys.set(row.key, y + row.pull);
+      ys.set(row.key, y);
       left -= 1;
       if (left === 0) apply();
     });
@@ -250,7 +231,7 @@ function remove(agentId: string, key: string): void {
   const rows = agents.get(agentId);
   if (!rows?.delete(key)) return;
   if (rows.size === 0) agents.delete(agentId);
-  publish(agentId);
+  schedulePublish(agentId);
 }
 
 function subscribe(listener: () => void): () => void {
@@ -262,10 +243,7 @@ function subscribe(listener: () => void): () => void {
 
 /** True when this row and the row right after it are both cards. */
 export function cardFollows(agentId: string, key: string): boolean {
-  const list = rowsOf(agentId);
-  const index = list.findIndex((row) => row.key === key);
-  if (index < 0 || index === list.length - 1) return false;
-  return list[index]!.kind === "card" && list[index + 1]!.kind === "card";
+  return tightCards.get(agentId)?.has(key) ?? false;
 }
 
 export interface RowGap {
@@ -309,7 +287,7 @@ export function useRowGap(
   }, [agentId, key]);
   const onLayout = useMemo(() => (NATIVE ? () => scheduleMeasure(agentId) : undefined), [agentId]);
 
-  const getSnapshot = useCallback(() => cardFollows(agentId, key), [agentId, key]);
+  const getSnapshot = useCallback(() => !NATIVE && cardFollows(agentId, key), [agentId, key]);
   const tight = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   return { style: tight ? TIGHT : undefined, ref, onLayout };
 }
@@ -340,34 +318,12 @@ export function useRun(agentId: string, key: string, enabled: boolean): { info: 
   return info ? { info, folded: isFolded } : null;
 }
 
-/** The run right above this row, or null. */
-export function runAbove(agentId: string, key: string): RunAbove | null {
-  return aboves.get(agentId)?.get(key) ?? null;
-}
-
-/**
- * How far this row pulls itself up to close a folded run's blank space above
- * it: the hidden wrappers' margins, capped below the row's own height (a
- * wrapper cannot shrink below zero, and the row must not cover the header).
- */
-export function useRunAbovePull(agentId: string, key: string, enabled: boolean, height: number): number {
-  const getAbove = useCallback(() => (enabled ? runAbove(agentId, key) : null), [agentId, key, enabled]);
-  const above = useSyncExternalStore(subscribe, getAbove, getAbove);
-  const getFolded = useCallback(
-    () => (above ? folded.get(above.runKey) ?? !above.live : false),
-    [above],
-  );
-  const isFolded = useSyncExternalStore(subscribe, getFolded, getFolded);
-  if (!above || !isFolded) return 0;
-  return Math.max(0, Math.min(above.hidden * HOST_ITEM_GAP, height - 1));
-}
-
 /** For tests. */
 export function resetRowGaps(): void {
   agents.clear();
-  sorted.clear();
+  tightCards.clear();
+  dirtyAgents.clear();
   runs.clear();
-  aboves.clear();
   folded.clear();
   sequence = 0;
 }
