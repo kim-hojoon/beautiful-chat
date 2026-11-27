@@ -199,6 +199,16 @@ const ALIGN_KEYS: Record<MdAlign, "cellLeft" | "cellCenter" | "cellRight"> = {
 const CHAR_RATIO_UI = 0.55;
 const CHAR_RATIO_MONO = 0.62;
 
+// Hangul, kana and CJK ideographs occupy roughly an em in the fallback font.
+// The Latin average can split a short label even with room in the next column.
+const wideGlyph = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\uff01-\uff60]/;
+
+function textWidth(text: string, size: number, ratio: number): number {
+  let advance = 0;
+  for (const glyph of text) advance += wideGlyph.test(glyph) ? 1 : glyph.length * ratio;
+  return size * advance;
+}
+
 // A marker sits in a fixed column, so its width has to carry the gutter the
 // style adds; an estimate that forgets it wraps `2.` onto a second line.
 const MARKER_GAP = 6;
@@ -778,16 +788,16 @@ function inlineWidth(spans: MdInline[], size: number, ratio: number): number {
   for (const span of spans) {
     switch (span.kind) {
       case "text":
-        width += span.text.length * size * ratio;
+        width += textWidth(span.text, size, ratio);
         break;
       case "codeSpan":
-        width += span.text.length * size * CHAR_RATIO_MONO + CODE_CHIP_PADDING * 2;
+        width += textWidth(span.text, size, CHAR_RATIO_MONO) + CODE_CHIP_PADDING * 2;
         break;
       case "image":
-        width += span.alt.length * size * ratio;
+        width += textWidth(span.alt, size, ratio);
         break;
       case "filePath":
-        width += span.path.length * size * ratio;
+        width += textWidth(span.path, size, ratio);
         break;
       default:
         width += inlineWidth(span.spans, size, ratio);

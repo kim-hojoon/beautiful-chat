@@ -270,3 +270,16 @@ test("MarkdownView table keeps a single ScrollView across layout transitions and
   assert.equal(largeScroll.props.scrollEnabled, true);
   assert.equal(largeScroll.props.showsHorizontalScrollIndicator, true);
 });
+
+test("an iPhone table gives short Korean labels their full glyph widths", () => {
+  const md = "| 고를 항목 | 설명 |\n| --- | --- |\n| 빌드 대상 | 실제 로그를 비교해서 빌드 대상을 선택합니다 |";
+  const h = renderMarkdownTable(md, { platform: "ios" });
+  const outer = h.findAll(h.render(), (n) => typeof n.props?.onLayout === "function")[0];
+  outer.props.onLayout({ nativeEvent: { layout: { width: 362 } } });
+  const tree = h.render();
+  const [label] = h.findAll(tree, (n) => n.type === "Text" && Array.isArray(n.props.style));
+  const cell = Object.assign({}, ...label.props.style);
+  const required = cell.fontSize * 4 + cell.fontSize / 4 + cell.paddingHorizontal * 2;
+  assert.ok(cell.width >= required, `four Hangul glyphs and a space need ${required}pt, got ${cell.width}`);
+  assert.equal(h.findAll(tree, (n) => n.type === "ScrollView")[0].props.scrollEnabled, false);
+});
