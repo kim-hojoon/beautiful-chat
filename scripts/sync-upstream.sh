@@ -15,10 +15,11 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$REPO"
 # Remote daemons that run this plugin. Override with BC_HOSTS="a b".
-HOSTS="${BC_HOSTS:-Hojoon-Macbook-Tail malus101}"
+# jina-imac pulls the public fork over HTTPS; it holds none of our credentials.
+HOSTS="${BC_HOSTS:-Hojoon-Macbook-Tail malus101 jina-imac}"
 # GitHub credentials from gh, never the macOS keychain helper (it can hang).
 GIT_GH=(git -c credential.helper= -c 'credential.helper=!gh auth git-credential')
-REMOTE_PATH='export PATH=/Applications/Paseo.app/Contents/Resources/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH'
+REMOTE_PATH='export PATH=/Applications/Paseo.app/Contents/Resources/bin:/opt/homebrew/bin:$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH'
 
 mode="${1:-sync}"
 
