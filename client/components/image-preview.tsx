@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import { View, Text, Pressable, Image, StyleSheet } from "react-native";
+import type { ImageStyle } from "react-native";
 import { Glyph } from "./glyph";
 import { radius } from "./theme-tokens";
 import type { ExtendedThemeTokens } from "./theme-tokens";
@@ -52,12 +53,24 @@ export function ImagePreview({ path, file, tokens, onReveal }: ImagePreviewProps
         },
         header: {
           flexDirection: "row",
+          flexWrap: "wrap",
           alignItems: "center",
+          justifyContent: "space-between",
           gap: 8,
           paddingHorizontal: 10,
           paddingVertical: 7,
           backgroundColor: tokens.surface2,
         },
+        fileName: {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          flexBasis: 185,
+          flexGrow: 1,
+          flexShrink: 1,
+          minWidth: 0,
+        },
+        fileLink: { flexShrink: 1, minWidth: 0 },
         path: {
           fontFamily: tokens.fontMono,
           fontSize: tokens.codeFontSize,
@@ -73,7 +86,7 @@ export function ImagePreview({ path, file, tokens, onReveal }: ImagePreviewProps
           flexShrink: 1,
           minWidth: 0,
         },
-        chips: { flexDirection: "row", alignItems: "center", gap: 6, flexShrink: 0 },
+        actions: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 6, maxWidth: "100%" },
         chip: {
           fontFamily: tokens.fontUi,
           fontSize: tokens.fs(10),
@@ -100,7 +113,6 @@ export function ImagePreview({ path, file, tokens, onReveal }: ImagePreviewProps
           color: tokens.foregroundMuted,
           ...unselectable,
         },
-        spacer: { flex: 1, minWidth: 8 },
         // The checker tint is a flat wash rather than a pattern: a transparent
         // PNG needs something behind it, and a repeating background is not a
         // React Native style.
@@ -110,7 +122,7 @@ export function ImagePreview({ path, file, tokens, onReveal }: ImagePreviewProps
           justifyContent: "center",
           backgroundColor: tokens.surface0,
         },
-        image: { width: "100%", height: MAX_HEIGHT },
+        imagePlaceholder: { width: "100%", height: MAX_HEIGHT },
         message: {
           fontFamily: tokens.fontUi,
           fontSize: tokens.fs(11.5),
@@ -125,58 +137,55 @@ export function ImagePreview({ path, file, tokens, onReveal }: ImagePreviewProps
   if (file?.width && file.height) chips.push(`${file.width} × ${file.height}`);
   if (file?.bytes) chips.push(formatBytes(file.bytes));
 
-  // Size from the image's own pixels: a box sized by width alone letterboxes a
-  // tall image inside empty sides, and a fixed height blows a 32 px icon up to
-  // eight times its size. Height leads, width follows the ratio, and the
-  // container clamps anything too wide.
-  const ratio = file?.width && file.height ? file.width / file.height : null;
-  const frame =
-    ratio !== null && file?.height
-      ? {
-          height: Math.min(MAX_HEIGHT, file.height),
-          aspectRatio: ratio,
-          maxWidth: "100%" as const,
-        }
-      : styles.image;
+  let frame: ImageStyle = styles.imagePlaceholder;
+  if (file?.width && file.height) {
+    const aspectRatio = file.width / file.height;
+    const maxHeight = Math.min(MAX_HEIGHT, file.height);
+    // Yoga can derive height before applying maxWidth. Bound both axes
+    // proportionally, including when the source is smaller than the card.
+    frame = { width: "100%", aspectRatio, maxWidth: maxHeight * aspectRatio, maxHeight };
+  }
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Glyph name="Image" size={13} color={tokens.foregroundMuted} />
-        {onReveal ? (
-          <Pressable
-            accessibilityRole="link"
-            accessibilityLabel={`Show ${path} in the file manager`}
-            onPress={onReveal}
-          >
-            <Text style={styles.path} numberOfLines={1}>
+        <View style={styles.fileName}>
+          <Glyph name="Image" size={13} color={tokens.foregroundMuted} />
+          {onReveal ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`Show ${path} in the file manager`}
+              onPress={onReveal}
+              style={styles.fileLink}
+            >
+              <Text style={styles.path} numberOfLines={1} ellipsizeMode="middle">
+                {path}
+              </Text>
+            </Pressable>
+          ) : (
+            <Text selectable style={styles.plainPath} numberOfLines={1} ellipsizeMode="middle">
               {path}
             </Text>
-          </Pressable>
-        ) : (
-          <Text selectable style={styles.plainPath} numberOfLines={1}>
-            {path}
-          </Text>
-        )}
-        <View style={styles.spacer} />
-        <View style={styles.chips}>
+          )}
+        </View>
+        <View style={styles.actions}>
           {chips.map((chip) => (
             <Text key={chip} style={styles.chip}>
               {chip}
             </Text>
           ))}
+          {file?.dataUri ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={shown ? "Hide the image" : "Show the image"}
+              onPress={() => setShown((previous) => !previous)}
+              style={styles.eye}
+            >
+              <Glyph name={shown ? "Eye" : "EyeOff"} size={12} color={tokens.foregroundMuted} />
+              <Text style={styles.eyeLabel}>{shown ? "Hide" : "Show"}</Text>
+            </Pressable>
+          ) : null}
         </View>
-        {file?.dataUri ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={shown ? "Hide the image" : "Show the image"}
-            onPress={() => setShown((previous) => !previous)}
-            style={styles.eye}
-          >
-            <Glyph name={shown ? "Eye" : "EyeOff"} size={12} color={tokens.foregroundMuted} />
-            <Text style={styles.eyeLabel}>{shown ? "Hide" : "Show"}</Text>
-          </Pressable>
-        ) : null}
       </View>
 
       {file === null ? (
